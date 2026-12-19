@@ -29,6 +29,7 @@ button:disabled{opacity:.5}
 <div id="st">Готовлюсь…</div>
 <div class="box" id="topbox" hidden><b>Лучшие сейчас:</b><ol id="top"></ol></div>
 <button id="go" disabled>Отправить в бот</button>
+<details class="box" style="margin-top:10px"><summary>Подробно (для проверки)</summary><div class="hint" id="diag" style="word-break:break-all"></div></details>
 <div class="hint" id="foot" style="margin-top:10px">Телефон дважды пробует подключиться к каждому прокси и берет худшее время. Telegram покажет пинг немного больше: он считает путь еще и от прокси до своих серверов. Окончательную пятерку соберет бот.</div>
 <script>
 (function(){
@@ -37,7 +38,7 @@ button:disabled{opacity:.5}
 var BAD={1:1,7:1,9:1,11:1,13:1,15:1,17:1,19:1,20:1,21:1,22:1,23:1,25:1,37:1,42:1,43:1,53:1,69:1,77:1,79:1,87:1,95:1,101:1,102:1,103:1,104:1,109:1,110:1,111:1,113:1,115:1,117:1,119:1,123:1,135:1,137:1,139:1,143:1,161:1,179:1,389:1,427:1,465:1,512:1,513:1,514:1,515:1,526:1,530:1,531:1,532:1,540:1,548:1,554:1,556:1,563:1,587:1,601:1,636:1,989:1,990:1,993:1,995:1,1719:1,1720:1,1723:1,2049:1,3659:1,4045:1,4190:1,5060:1,5061:1,6000:1,6566:1,6665:1,6666:1,6667:1,6668:1,6669:1,6679:1,6697:1,10080:1};
 // MINMS: быстрее — это мгновенный отказ (сброс соединения рядом), а не ответ прокси
 // TRIES: каждый прокси мерим дважды и берем худшее время — так ближе к пингу в Telegram
-var TIMEOUT=4000, PAR=12, MINMS=30, TRIES=2;
+var TIMEOUT=4000, PAR=12, MINMS=10, TRIES=2;
 var $=function(i){return document.getElementById(i)};
 
 // --- связь с Telegram без внешнего скрипта (telegram.org может быть недоступен) ---
@@ -59,7 +60,7 @@ var key=q.k||'';
 var C=(q.c||'').split(',').filter(Boolean).map(function(s){var i=s.lastIndexOf(':');return{h:s.slice(0,i),p:+s.slice(i+1)}});
 if(!C.length){$('st').textContent='Список прокси не передан. Откройте замер кнопкой в боте роутера.';return}
 
-var res=new Array(C.length), done=0, next=0;
+var res=new Array(C.length), det=new Array(C.length), ctl=['…'], done=0, next=0;
 function show(){
   $('pb').style.width=Math.round(done*100/C.length)+'%';
   var ok=[],no=0;res.forEach(function(r,i){if(r==null)return;if(r>0)ok.push([i,r]);else if(r===-1)no++});
@@ -69,34 +70,44 @@ function show(){
   for(var j=0;j<ok.length&&li.length<5;j++){var c=C[ok[j][0]];if(seen[c.h])continue;seen[c.h]=1;
     li.push('<li>'+(ok[j][1]<150?'🟢':ok[j][1]<400?'🟡':'🟠')+' '+ok[j][1]+' мс — <code>'+c.h.replace(/[<&]/g,'')+':'+c.p+'</code></li>')}
   $('top').innerHTML=li.join('');$('topbox').hidden=!li.length;
+  var d=['Контроль: '+ctl.join(' · '),navigator.userAgent.replace(/[<&]/g,''),''];
+  C.forEach(function(c,i){d.push((c.h+':'+c.p).replace(/[<&]/g,'')+' — '+(det[i]||'…'))});
+  $('diag').innerHTML=d.join('<br>');
 }
 function probe(i){
   var c=C[i];
   if(!c.h||!(c.p>0&&c.p<65536)||BAD[c.p]){res[i]=0;return Promise.resolve()}  // 0 — не мерили
-  var worst=0;
-  function one(n){return once(c).then(function(ms){
-    if(ms<0||ms<MINMS){res[i]=ms<0?-1:0;return}   // молчит или мгновенный отказ — дальше не мерим
-    if(ms>worst)worst=ms;
+  var worst=0, log=[];
+  function one(n){return once('https://'+c.h+':'+c.p+'/?'+rnd()).then(function(r){
+    log.push(txt(r));det[i]=log.join(', ');
+    if(r.ms<0||r.ms<MINMS){res[i]=r.ms<0?-1:0;return}   // молчит или мгновенный отказ — дальше не мерим
+    if(r.ms>worst)worst=r.ms;
     if(n+1<TRIES)return one(n+1);
     res[i]=worst;
   })}
   return one(0);
 }
-// один замер: мс до любого ответа сервера, -1 — таймаут
-function once(c){
+function rnd(){return Math.random().toString(36).slice(2)}
+function txt(r){return r.ms<0?'таймаут':r.ms+' мс '+(r.ok?'ответ':'ошибка')}
+// один замер: {ms до любого исхода (-1 — таймаут), ok: true — ответ, false — ошибка соединения}
+function once(url){
   var ac=window.AbortController?new AbortController():null, t0=performance.now(), fin=false;
   return new Promise(function(ok){
-    function end(v){if(fin)return;fin=true;ok(v)}
-    var tm=setTimeout(function(){if(ac)ac.abort();end(-1)},TIMEOUT);
-    fetch('https://'+c.h+':'+c.p+'/?'+Math.random().toString(36).slice(2),{mode:'no-cors',cache:'no-store',credentials:'omit',redirect:'manual',signal:ac?ac.signal:undefined})
-      .then(function(){return 1},function(){return 1})
-      .then(function(){clearTimeout(tm);end(Math.max(Math.round(performance.now()-t0),1))});
+    function end(v,g){if(fin)return;fin=true;ok({ms:v,ok:g})}
+    var tm=setTimeout(function(){if(ac)ac.abort();end(-1,false)},TIMEOUT);
+    fetch(url,{mode:'no-cors',cache:'no-store',credentials:'omit',redirect:'manual',signal:ac?ac.signal:undefined})
+      .then(function(){return true},function(){return false})
+      .then(function(g){clearTimeout(tm);end(Math.max(Math.round(performance.now()-t0),1),g)});
   });
 }
 function worker(){if(next>=C.length)return Promise.resolve();var i=next++;return probe(i).then(function(){done++;show();return worker()})}
 show();
+// контроль: этот же сайт и сервер по IP — видно, ходит ли страница в сеть вообще
+once(location.origin+'/tg-proxy-check/?'+rnd()).then(function(a){
+  return once('https://1.1.1.1/?'+rnd()).then(function(b){ctl=['сайт '+txt(a),'1.1.1.1 '+txt(b)];show()})
+}).then(function(){
 var ws=[];for(var w=0;w<Math.min(PAR,C.length);w++)ws.push(worker());
-Promise.all(ws).then(function(){
+return Promise.all(ws)}).then(function(){
   var ok=[],no=[];res.forEach(function(r,i){if(r>0)ok.push([i,r]);else if(r===-1)no.push(i)});
   var data=JSON.stringify({v:1,k:key,n:C.length,ok:ok,no:no});
   var b=$('go');b.disabled=false;
