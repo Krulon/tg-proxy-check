@@ -29,13 +29,15 @@ button:disabled{opacity:.5}
 <div id="st">Готовлюсь…</div>
 <div class="box" id="topbox" hidden><b>Лучшие сейчас:</b><ol id="top"></ol></div>
 <button id="go" disabled>Отправить в бот</button>
-<div class="hint" id="foot" style="margin-top:10px">Телефон только пробует подключиться к каждому прокси и засекает время. Окончательную пятерку соберет бот.</div>
+<div class="hint" id="foot" style="margin-top:10px">Телефон дважды пробует подключиться к каждому прокси и берет худшее время. Telegram покажет пинг немного больше: он считает путь еще и от прокси до своих серверов. Окончательную пятерку соберет бот.</div>
 <script>
 (function(){
 'use strict';
 // порты, к которым браузер не подключается вовсе (спецификация Fetch, «bad ports»)
 var BAD={1:1,7:1,9:1,11:1,13:1,15:1,17:1,19:1,20:1,21:1,22:1,23:1,25:1,37:1,42:1,43:1,53:1,69:1,77:1,79:1,87:1,95:1,101:1,102:1,103:1,104:1,109:1,110:1,111:1,113:1,115:1,117:1,119:1,123:1,135:1,137:1,139:1,143:1,161:1,179:1,389:1,427:1,465:1,512:1,513:1,514:1,515:1,526:1,530:1,531:1,532:1,540:1,548:1,554:1,556:1,563:1,587:1,601:1,636:1,989:1,990:1,993:1,995:1,1719:1,1720:1,1723:1,2049:1,3659:1,4045:1,4190:1,5060:1,5061:1,6000:1,6566:1,6665:1,6666:1,6667:1,6668:1,6669:1,6679:1,6697:1,10080:1};
-var TIMEOUT=4000, PAR=12, MINMS=5;
+// MINMS: быстрее — это мгновенный отказ (сброс соединения рядом), а не ответ прокси
+// TRIES: каждый прокси мерим дважды и берем худшее время — так ближе к пингу в Telegram
+var TIMEOUT=4000, PAR=12, MINMS=30, TRIES=2;
 var $=function(i){return document.getElementById(i)};
 
 // --- связь с Telegram без внешнего скрипта (telegram.org может быть недоступен) ---
@@ -71,13 +73,24 @@ function show(){
 function probe(i){
   var c=C[i];
   if(!c.h||!(c.p>0&&c.p<65536)||BAD[c.p]){res[i]=0;return Promise.resolve()}  // 0 — не мерили
+  var worst=0;
+  function one(n){return once(c).then(function(ms){
+    if(ms<0||ms<MINMS){res[i]=ms<0?-1:0;return}   // молчит или мгновенный отказ — дальше не мерим
+    if(ms>worst)worst=ms;
+    if(n+1<TRIES)return one(n+1);
+    res[i]=worst;
+  })}
+  return one(0);
+}
+// один замер: мс до любого ответа сервера, -1 — таймаут
+function once(c){
   var ac=window.AbortController?new AbortController():null, t0=performance.now(), fin=false;
   return new Promise(function(ok){
-    function end(v){if(fin)return;fin=true;res[i]=v;ok()}
+    function end(v){if(fin)return;fin=true;ok(v)}
     var tm=setTimeout(function(){if(ac)ac.abort();end(-1)},TIMEOUT);
     fetch('https://'+c.h+':'+c.p+'/?'+Math.random().toString(36).slice(2),{mode:'no-cors',cache:'no-store',credentials:'omit',redirect:'manual',signal:ac?ac.signal:undefined})
       .then(function(){return 1},function(){return 1})
-      .then(function(){clearTimeout(tm);var ms=Math.round(performance.now()-t0);end(ms<MINMS?0:Math.max(ms,1))});
+      .then(function(){clearTimeout(tm);end(Math.max(Math.round(performance.now()-t0),1))});
   });
 }
 function worker(){if(next>=C.length)return Promise.resolve();var i=next++;return probe(i).then(function(){done++;show();return worker()})}
