@@ -60,11 +60,11 @@ var key=q.k||'';
 var C=(q.c||'').split(',').filter(Boolean).map(function(s){var i=s.lastIndexOf(':');return{h:s.slice(0,i),p:+s.slice(i+1)}});
 if(!C.length){$('st').textContent='Список прокси не передан. Откройте замер кнопкой в боте роутера.';return}
 
-var res=new Array(C.length), det=new Array(C.length), ctl=['…'], done=0, next=0;
+var res=new Array(C.length), det=new Array(C.length), ctl=['…'], done=0, next=0, stopped=false, fin=false;
 function show(){
   $('pb').style.width=Math.round(done*100/C.length)+'%';
   var ok=[],no=0;res.forEach(function(r,i){if(r==null)return;if(r>0)ok.push([i,r]);else if(r===-1)no++});
-  $('st').textContent=(done<C.length?'Проверяю: ':'Готово: ')+done+' из '+C.length+' · ответили '+ok.length+(no?' · молчат '+no:'');
+  $('st').textContent=(stopped?'Остановлено: ':done<C.length?'Проверяю: ':'Готово: ')+done+' из '+C.length+' · ответили '+ok.length+(no?' · молчат '+no:'');
   ok.sort(function(a,b){return a[1]-b[1]});
   var seen={},li=[];
   for(var j=0;j<ok.length&&li.length<5;j++){var c=C[ok[j][0]];if(seen[c.h])continue;seen[c.h]=1;
@@ -100,25 +100,30 @@ function once(url){
       .then(function(g){clearTimeout(tm);end(Math.max(Math.round(performance.now()-t0),1),g)});
   });
 }
-function worker(){if(next>=C.length)return Promise.resolve();var i=next++;return probe(i).then(function(){done++;show();return worker()})}
+function worker(){if(stopped||next>=C.length)return Promise.resolve();var i=next++;return probe(i).then(function(){if(stopped)return;done++;show();return worker()})}
 show();
+// «Остановить»: новые не берем, недомеренные не отправляем, в бот уходит то, что уже замерено
+var go=$('go');go.textContent='Остановить';go.disabled=false;
+go.onclick=function(){if(fin)return;stopped=true;show();finish()};
 // контроль: этот же сайт и сервер по IP — видно, ходит ли страница в сеть вообще
 once(location.origin+'/tg-proxy-check/?'+rnd()).then(function(a){
   return once('https://1.1.1.1/?'+rnd()).then(function(b){ctl=['сайт '+txt(a),'1.1.1.1 '+txt(b)];show()})
 }).then(function(){
 var ws=[];for(var w=0;w<Math.min(PAR,C.length);w++)ws.push(worker());
-return Promise.all(ws)}).then(function(){
+return Promise.all(ws)}).then(finish);
+function finish(){
+  if(fin)return;fin=true;
   var ok=[],no=[];res.forEach(function(r,i){if(r>0)ok.push([i,r]);else if(r===-1)no.push(i)});
   // Telegram принимает от страницы не больше 4096 байт: лишних молчавших, потом самых медленных не отправляем
   ok.sort(function(a,b){return a[1]-b[1]});
-  var data;while((data=JSON.stringify({v:1,k:key,n:C.length,ok:ok,no:no})).length>4000){if(no.length)no.pop();else ok.pop()}
-  var b=$('go');b.disabled=false;
+  var data;while((data=JSON.stringify({v:1,k:key,n:done,ok:ok,no:no})).length>4000){if(no.length)no.pop();else ok.pop()}
+  var b=$('go');b.textContent='Отправить в бот';b.disabled=false;
   if(!inTg()){b.textContent='Откройте замер из бота, чтобы отправить';b.disabled=true;return}
   b.onclick=function(){b.disabled=true;
     if(post('web_app_data_send',{data:data})){$('st').textContent='Отправлено в бот.';setTimeout(function(){post('web_app_close')},300)}
     else{$('st').textContent='Не удалось отправить. Откройте замер кнопкой внизу чата бота.';b.disabled=false}};
   $('st').textContent+=' — нажмите «Отправить в бот».';
-});
+}
 })();
 </script>
 </body>
