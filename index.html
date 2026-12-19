@@ -95,7 +95,7 @@ function once(url){
   return new Promise(function(ok){
     function end(v,g){if(fin)return;fin=true;ok({ms:v,ok:g})}
     var tm=setTimeout(function(){if(ac)ac.abort();end(-1,false)},TIMEOUT);
-    fetch(url,{mode:'no-cors',cache:'no-store',credentials:'omit',redirect:'manual',signal:ac?ac.signal:undefined})
+    fetch(url,{mode:'no-cors',cache:'no-store',credentials:'omit',signal:ac?ac.signal:undefined})
       .then(function(){return true},function(){return false})
       .then(function(g){clearTimeout(tm);end(Math.max(Math.round(performance.now()-t0),1),g)});
   });
